@@ -29,6 +29,7 @@
     const progressBoxEl = getElement("progress-box");
     const progressBarEl = getElement("progress-bar");
     const statEl = getElement("status-text");
+    getElement("extension-version").textContent = `v${chrome.runtime.getManifest().version}`;
 
     let settings = DEFAULTS;
 

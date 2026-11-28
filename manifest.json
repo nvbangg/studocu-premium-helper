@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Studocu Premium Helper",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Extension hỗ trợ tự động tạo và nạp tài liệu kích hoạt nhanh Studocu Premium",
   "author": "nvbangg (https://github.com/nvbangg)",
   "homepage_url": "https://chromewebstore.google.com/detail/ipfgmempbeifjleodakdhbpnfokokijn",
@@ -14,7 +14,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.studocu.vn/vn/document/upload*"],
-      "js": ["shared/docx-generator.js", "content/form-filler.js", "content/uploader.js"]
+      "js": ["shared/docx-generator.js", "content/form-filler.js", "content/uploader.js", "content/floating-button.js"]
     }
   ],
   "icons": {

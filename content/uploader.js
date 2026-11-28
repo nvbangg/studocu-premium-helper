@@ -7,6 +7,7 @@
     pagesPerFile: 10,
   };
   let isUploading = false;
+  let isRunning = false;
 
   const clampInteger = (value, min, max, fallback) => {
     const parsedValue = Number.parseInt(value, 10);
@@ -114,12 +115,27 @@
     "fill-form": fillForm,
   };
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    const action = actions[message?.type];
-    if (typeof action !== "function") return false;
+  const runAction = async (type) => {
+    if (!Object.hasOwn(actions, type)) throw new Error("Thao tác không được hỗ trợ.");
+    const action = actions[type];
+    if (isRunning) throw new Error("Một thao tác đang được xử lý. Hãy chờ hoàn tất rồi thử lại.");
+    isRunning = true;
+    try {
+      return await action();
+    } finally {
+      isRunning = false;
+    }
+  };
 
-    Promise.resolve()
-      .then(action)
+  window.UploadHelper = {
+    run: runAction,
+    get busy() { return isRunning; },
+  };
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!Object.hasOwn(actions, message?.type)) return false;
+
+    runAction(message.type)
       .then((result) => sendResponse({ ok: true, ...result }))
       .catch((error) => {
         sendResponse({ ok: false, error: error.message });

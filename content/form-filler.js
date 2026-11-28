@@ -1,185 +1,277 @@
 (() => {
   "use strict";
 
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const TIMEOUT_MS = 8000;
+  const LABELS = {
+    university: [
+      "university", "university / school", "school", "institution",
+      "truong", "truong hoc", "truong dai hoc",
+    ],
+    course: ["course", "mon", "mon hoc"],
+    category: ["category", "danh muc", "loai tai lieu"],
+    academicYear: ["academic year", "nam hoc"],
+    title: ["title", "tieu de"],
+    description: ["description", "mo ta"],
+  };
+  let isFilling = false;
+  const FIELD_NAMES = {
+    university: "trường học",
+    course: "môn học",
+    category: "danh mục",
+    academicYear: "năm học",
+    title: "tiêu đề",
+    description: "mô tả",
+  };
 
-  const setFirstValidOption = (selectEl) => {
-    if (!selectEl) return false;
+  const normalize = (text) => (text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[:*]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-    const validOption = Array.from(selectEl.options).find((opt) => {
-      const val = opt.value.trim().toLowerCase();
-      const text = opt.text.trim().toLowerCase();
-      return val && !val.includes("select") && !text.includes("select") && !text.includes("chọn");
+  const isVisible = (element) => Boolean(
+    element?.isConnected &&
+    element.getClientRects().length &&
+    getComputedStyle(element).visibility !== "hidden" &&
+    !element.closest('[hidden], [aria-hidden="true"]')
+  );
+
+  const waitFor = (read, message) => new Promise((resolve, reject) => {
+    const finish = (value, error) => {
+      observer.disconnect();
+      clearInterval(interval);
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const check = () => {
+      try {
+        const value = read();
+        if (value) finish(value);
+      } catch (error) {
+        finish(null, error);
+      }
+    };
+    const observer = new MutationObserver(check);
+    const interval = setInterval(check, 100);
+    const timeout = setTimeout(() => finish(null, new Error(message)), TIMEOUT_MS);
+    observer.observe(document.body, {
+      childList: true, subtree: true, attributes: true, characterData: true,
+    });
+    check();
+  });
+
+  const getLabel = (field) => {
+    const labelledBy = field.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      return labelledBy.split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent || "").join(" ");
+    }
+    return field.getAttribute("aria-label") ||
+      Array.from(field.labels || []).map((label) => {
+        const copy = label.cloneNode(true);
+        copy.querySelectorAll("input, select, textarea").forEach((control) => control.remove());
+        return copy.textContent;
+      }).join(" ");
+  };
+
+  const findField = (card, key) => Array.from(card.querySelectorAll("input, select, textarea"))
+    .find((field) => isVisible(field) && (
+      LABELS[key].includes(normalize(getLabel(field))) ||
+      field.name?.split(".").pop() === key
+    ));
+
+  const selectedButton = (card, key) => Array.from(card.querySelectorAll("button"))
+    .find((button) => {
+      if (!isVisible(button)) return false;
+      const text = button.getAttribute("aria-label") || button.textContent;
+      const separator = text.indexOf(":");
+      return separator >= 0 &&
+        LABELS[key].includes(normalize(text.slice(0, separator))) &&
+        Boolean(normalize(text.slice(separator + 1)).replace(/\s*-\s*(edit|chinh sua)$/, "").trim());
     });
 
-    if (!validOption) return false;
+  const getCards = () => Array.from(document.querySelectorAll("main fieldset"))
+    .filter((card) => isVisible(card) && card.querySelector("legend") && (
+      findField(card, "course") || selectedButton(card, "course") ||
+      findField(card, "university") || selectedButton(card, "university")
+    ));
 
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
-    if (setter) setter.call(selectEl, validOption.value);
-    else selectEl.value = validOption.value;
-
-    selectEl.dispatchEvent(new Event("input", { bubbles: true }));
-    selectEl.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
+  const setInputValue = (field, value) => {
+    const prototype = field instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
-  const setNativeInputVal = (fieldEl, val) => {
-    if (!fieldEl) return;
+  const firstOption = (field) => {
+    if (field.getAttribute("aria-expanded") !== "true") return null;
+    const menu = document.getElementById(field.getAttribute("aria-controls"));
+    if (!isVisible(menu) || menu.getAttribute("aria-busy") === "true") return null;
+    return Array.from(menu.querySelectorAll('[role="option"]')).find((option) => {
+      const text = normalize(option.textContent);
+      return isVisible(option) && text &&
+        option.getAttribute("aria-disabled") !== "true" && !option.disabled &&
+        !/did we miss|add it yourself|add (a |new )?(course|university)|create (a |new )?(course|university)|them (mon|truong)|tao (mon|truong)/.test(text);
+    });
+  };
 
-    if (fieldEl._valueTracker) {
-      fieldEl._valueTracker.setValue("");
+  const clickOption = (option) => {
+    option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    if (option.isConnected) {
+      option.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      option.click();
     }
-
-    const proto =
-      fieldEl instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-    if (setter) setter.call(fieldEl, val);
-    else fieldEl.value = val;
-
-    fieldEl.dispatchEvent(new Event("input", { bubbles: true }));
-    fieldEl.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
-  const selectFirstSuggestion = async (queryInput, queryKeyword) => {
-    queryInput.focus();
-    queryInput.click();
-    await sleep(60);
+  const ensureSearchSelection = async (card, key, keyword) => {
+    await waitFor(
+      () => selectedButton(card, key) || findField(card, key),
+      `Không tìm thấy trường ${FIELD_NAMES[key]}.`
+    );
+    if (selectedButton(card, key)) return;
 
-    setNativeInputVal(queryInput, queryKeyword);
-    queryInput.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: queryKeyword.slice(-1) }));
-    queryInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: queryKeyword.slice(-1) }));
+    const field = findField(card, key);
+    const query = field.value.trim() || keyword;
+    field.focus();
+    field.click();
+    if (field.value === query) setInputValue(field, "");
+    setInputValue(field, query);
+    const option = await waitFor(
+      () => firstOption(findField(card, key) || field),
+      `Không có gợi ý hợp lệ cho ${FIELD_NAMES[key]}. Hãy chọn thủ công rồi thử lại.`
+    );
+    clickOption(option);
+    await waitFor(
+      () => selectedButton(card, key),
+      `Trang chưa xác nhận lựa chọn ${FIELD_NAMES[key]}.`
+    );
+  };
 
-    for (let attempt = 0; attempt < 20; attempt++) {
-      await sleep(150);
+  const hasValue = (field) => Boolean(
+    field && typeof field.value === "string" && field.value.trim() &&
+    field.getAttribute("aria-invalid") !== "true" &&
+    (!(field instanceof HTMLSelectElement) || (
+      !field.selectedOptions[0]?.disabled &&
+      !field.selectedOptions[0]?.closest("optgroup[disabled]")
+    ))
+  );
 
-      queryInput.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown", code: "ArrowDown", keyCode: 40 }));
-      queryInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowDown", code: "ArrowDown", keyCode: 40 }));
+  const ensureDropdown = async (card, key) => {
+    const field = await waitFor(
+      () => findField(card, key), `Không tìm thấy trường ${FIELD_NAMES[key]}.`
+    );
+    if (hasValue(field)) return;
+    if (field.value.trim()) {
+      throw new Error(`Giá trị ${FIELD_NAMES[key]} hiện có chưa hợp lệ. Hãy kiểm tra thủ công.`);
+    }
+    if (field.disabled) throw new Error(`Trường ${FIELD_NAMES[key]} đang bị khóa.`);
 
-      const targetOption = document.querySelector(
-        "[role='listbox'] [role='option'], [role='listbox'] button, [role='listbox'] li, ul[class*='suggestion' i] li"
+    if (field instanceof HTMLSelectElement) {
+      const option = Array.from(field.options).find((item) =>
+        item.value.trim() && !item.disabled && !item.closest("optgroup[disabled]")
       );
-
-      if (targetOption) {
-        targetOption.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-        targetOption.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-        targetOption.click();
-      }
-
-      queryInput.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", code: "Enter", keyCode: 13 }));
-      queryInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", code: "Enter", keyCode: 13 }));
-
-      await sleep(200);
-      const isSelected =
-        !document.body.contains(queryInput) ||
-        Array.from(document.querySelectorAll("button")).some((button) =>
-          button.textContent.trim().toLowerCase().includes("apply to all")
-        );
-
-      if (isSelected) {
-        return true;
-      }
+      if (!option) throw new Error(`Không có lựa chọn hợp lệ cho ${FIELD_NAMES[key]}.`);
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(field, option.value);
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      field.focus();
+      field.click();
+      const option = await waitFor(
+        () => firstOption(findField(card, key) || field),
+        `Không có lựa chọn hợp lệ cho ${FIELD_NAMES[key]}.`
+      );
+      clickOption(option);
     }
-    return false;
-  };
-
-  const ensureUnivSelected = async () => {
-    const universityInput = document.querySelector(
-      'input[id^="uploader-institution"], input[placeholder*="Search university" i], input[placeholder*="trường" i]'
+    await waitFor(
+      () => hasValue(findField(card, key)) &&
+        findField(card, key).getAttribute("aria-expanded") !== "true",
+      `Trang chưa xác nhận lựa chọn ${FIELD_NAMES[key]}.`
     );
-    if (!universityInput) return;
-    await selectFirstSuggestion(universityInput, "Đại học");
   };
 
-  const ensureCourseSelected = async () => {
-    const courseInput = document.querySelector(
-      'input[id^="uploader-course"], input[placeholder*="Search by course" i], input[placeholder*="môn" i]'
+  const documentTitle = (card) => findField(card, "title")?.value.trim() ||
+    card.querySelector("legend").textContent.trim()
+      .replace(/\.(docx?|pdf|pptx?|xlsx?|txt)$/i, "")
+      .replace(/[-_]+/g, " ").trim() || "Tài liệu học tập tổng hợp";
+
+  const fillText = async (card, key, value) => {
+    const field = findField(card, key);
+    if (!field || hasValue(field)) return;
+    if (field.value.trim()) {
+      throw new Error(`Nội dung ${FIELD_NAMES[key]} hiện có chưa hợp lệ. Hãy kiểm tra thủ công.`);
+    }
+    if (field.disabled || field.readOnly) {
+      throw new Error(`Trường ${FIELD_NAMES[key]} đang bị khóa.`);
+    }
+    const text = field.maxLength >= 0 ? value.slice(0, field.maxLength) : value;
+    field.focus();
+    setInputValue(field, text);
+    field.blur();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(
+      () => hasValue(findField(card, key)) && findField(card, key).value === text,
+      `Trang chưa nhận nội dung ${FIELD_NAMES[key]}.`
     );
-    if (!courseInput) return;
-    await selectFirstSuggestion(courseInput, "a");
   };
 
-  const applySharedCourse = async () => {
-    for (let attempt = 0; attempt < 15; attempt++) {
-      const applyButton = Array.from(document.querySelectorAll("button")).find((button) => {
-        const text = button.textContent.trim().toLowerCase();
-        return !button.disabled && (text === "apply to all" || text.includes("áp dụng cho tất cả"));
-      });
+  const detailsReady = (card) => findField(card, "category") && (
+    findField(card, "title") ||
+    (findField(card, "academicYear") && findField(card, "description"))
+  );
 
-      if (applyButton) {
-        applyButton.click();
-        await sleep(350);
-        return;
-      }
-      await sleep(100);
-    }
-  };
-
-  const resolveDocTitle = (titleInput, docId) => {
-    const existingValue = titleInput?.value?.trim();
-    if (existingValue) return existingValue;
-
-    const cardEl =
-      document.querySelector(`[data-doc-id="${docId}"]`) ||
-      titleInput?.closest("section, div, article");
-    const docxMatch = cardEl?.textContent?.match(/[\w.-]+\.docx?/i)?.[0];
-    if (docxMatch) {
-      return docxMatch
-        .replace(/\.docx?$/i, "")
-        .replace(/[-_]+/g, " ")
-        .replace(/\b\w/g, (char) => char.toUpperCase())
-        .trim();
-    }
-
-    return "Tài liệu học tập tổng hợp";
-  };
+  const isComplete = (card) => card.isConnected &&
+    selectedButton(card, "university") && selectedButton(card, "course") &&
+    detailsReady(card) &&
+    ["category", "academicYear", "title", "description"].every((key) => {
+      const field = findField(card, key);
+      return !field || hasValue(field);
+    }) &&
+    Array.from(card.querySelectorAll('[required], [aria-required="true"]'))
+      .filter(isVisible).every(hasValue);
 
   const fill = async () => {
-    await ensureUnivSelected();
-    await ensureCourseSelected();
-    await applySharedCourse();
+    if (isFilling) throw new Error("Một lượt tự động điền đang được xử lý.");
+    isFilling = true;
+    let filledCount = 0;
+    let currentName = "";
+    try {
+      const cards = await waitFor(() => {
+        const found = getCards();
+        return found.length ? found : null;
+      }, "Không tìm thấy biểu mẫu tài liệu. Hãy mở bước Details và chờ tải xong.");
 
-    let categorySelects = [];
-    for (let attempt = 0; attempt < 25; attempt++) {
-      categorySelects = Array.from(document.querySelectorAll('select[id^="categoryId-"]'));
-      if (categorySelects.length > 0) break;
-      await sleep(150);
-    }
-
-    if (categorySelects.length === 0) {
-      throw new Error("Chưa tìm thấy trường danh mục tài liệu. Hãy chắc chắn các file đã tải xong và đang ở bước thông tin.");
-    }
-
-    for (const categorySelect of categorySelects) {
-      const docId = categorySelect.id.replace("categoryId-", "");
-      setFirstValidOption(categorySelect);
-      setFirstValidOption(document.getElementById(`academicYear-${docId}`));
-    }
-
-    await sleep(80);
-
-    let filledDocCount = 0;
-    for (const categorySelect of categorySelects) {
-      const docId = categorySelect.id.replace("categoryId-", "");
-      const titleInput = document.getElementById(`title-${docId}`);
-      const descInput = document.getElementById(`description-${docId}`);
-      const docTitle = resolveDocTitle(titleInput, docId);
-
-      if (titleInput && !titleInput.value?.trim()) {
-        setNativeInputVal(titleInput, docTitle);
-      }
-      if (descInput) {
-        setNativeInputVal(descInput, docTitle);
+      for (const card of cards) {
+        currentName = card.querySelector("legend").textContent.trim();
+        if (!card.isConnected) throw new Error("Danh sách tài liệu đã thay đổi. Hãy thử lại.");
+        await ensureSearchSelection(card, "university", "Đại học");
+        await ensureSearchSelection(card, "course", "a");
+        await ensureDropdown(card, "category");
+        await waitFor(() => detailsReady(card), "Chưa tìm thấy đầy đủ các trường thông tin tài liệu được hỗ trợ.");
+        if (findField(card, "academicYear")) await ensureDropdown(card, "academicYear");
+        const title = documentTitle(card);
+        await fillText(card, "title", title);
+        await fillText(card, "description", title);
+        await waitFor(() => isComplete(card), "Thông tin bắt buộc vẫn còn thiếu hoặc chưa hợp lệ.");
+        filledCount++;
       }
 
-      filledDocCount++;
+      if (!cards.every(isComplete)) {
+        throw new Error("Một số giá trị đã thay đổi sau khi điền. Hãy kiểm tra lại biểu mẫu.");
+      }
+      return {
+        filledCount,
+        message: `Đã điền thông tin thành công cho ${filledCount} tài liệu. Hãy kiểm tra lại trước khi tiếp tục.`,
+      };
+    } catch (error) {
+      throw new Error(`Đã điền ${filledCount} tài liệu.${currentName ? ` Lỗi ở "${currentName}":` : ""} ${error.message}`);
+    } finally {
+      isFilling = false;
     }
-
-    return {
-      filledCount: filledDocCount,
-      message: `Đã điền thông tin thành công cho ${filledDocCount} tài liệu.`,
-    };
   };
 
   window.FormFiller = { fill };
